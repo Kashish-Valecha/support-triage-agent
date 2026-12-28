@@ -1,3 +1,7 @@
+if __name__ != "__main__":
+    import pytest
+    pytest.skip("Optional Gemma diagnostic", allow_module_level=True)
+
 import os
 import json
 from pathlib import Path

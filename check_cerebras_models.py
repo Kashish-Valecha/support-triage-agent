@@ -1,7 +1,7 @@
 import os
 from cerebras.cloud.sdk import Cerebras
 
-api_key = "csk-mc4ce8w4kv9kvm3hy8hxydwjd5e5yr9fdj8pkmcvcyp35xdw"
+api_key = os.environ['CEREBRAS_API_KEY']
 client = Cerebras(api_key=api_key)
 
 # Try to list available models

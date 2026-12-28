@@ -1,3 +1,7 @@
+if __name__ != "__main__":
+    import pytest
+    pytest.skip("Optional Hugging Face Inference diagnostic", allow_module_level=True)
+
 import os
 from dotenv import load_dotenv
 from huggingface_hub import InferenceClient
