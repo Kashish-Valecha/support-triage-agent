@@ -22,6 +22,12 @@ def test_empty_ticket():
     assert app.classify_support_ticket("  ")[0] == "Please enter a support ticket"
 
 
+def test_retrieval_returns_article_text_without_subject():
+    docs = app.TriageAgent().retrieve_docs("How do I start a new conversation in Claude?")
+    assert any("Type your prompt" in text for _, text, _ in docs)
+    assert all("source_url:" not in text for _, text, _ in docs)
+
+
 @pytest.mark.parametrize("status, expected", [
     ("Replied", "Classified + Answered ✓"),
     ("Escalated", "Escalated"),
