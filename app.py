@@ -32,7 +32,7 @@ HIGH_RISK = re.compile(
     r"\b(fraud|hacked|stolen|unauthorized|lawsuit|legal|data breach|site down)\b",
     re.IGNORECASE,
 )
-TOP_K_DOCS = 3
+TOP_K_DOCS = 5
 MAX_TOKENS = 500
 
 REPO_ROOT = Path(__file__).parent
@@ -119,8 +119,24 @@ class TriageAgent:
     
     def _build_retriever(self, documents):
         """Build TF-IDF vectorizer on corpus."""
-        doc_ids = list(documents.keys())
-        doc_texts = list(documents.values())
+        doc_ids = []
+        doc_texts = []
+        for doc_id, content in documents.items():
+            if content.startswith("---\n"):
+                _, separator, body = content[4:].partition("\n---\n")
+                if separator:
+                    content = body
+            heading = ""
+            title = ""
+            for paragraph in re.split(r"\n\s*\n", content.strip()):
+                if paragraph.startswith("# "):
+                    title = paragraph.splitlines()[0]
+                if paragraph.startswith("#"):
+                    heading = paragraph.splitlines()[0]
+                if not paragraph or paragraph == heading or paragraph.startswith("!["):
+                    continue
+                doc_ids.append(doc_id)
+                doc_texts.append(f"{title}\n{heading}\n{paragraph}".strip())
         
         vectorizer = TfidfVectorizer(
             max_features=5000,
@@ -143,6 +159,11 @@ class TriageAgent:
             query_vec = self.retriever["vectorizer"].transform([query])
             scores = cosine_similarity(query_vec, self.retriever["tfidf_matrix"])[0]
             
+            # Prefer introductory guides when the ticket does not name a platform.
+            if not re.search(r"\b(slack|android|ios|mobile|widget|desktop|excel)\b", query, re.I):
+                for idx, doc_id in enumerate(self.retriever["doc_ids"]):
+                    if "get-started-with-claude" in Path(doc_id).parts:
+                        scores[idx] *= 1.6
             top_indices = np.argsort(scores)[-TOP_K_DOCS:][::-1]
             
             results = []
@@ -151,7 +172,7 @@ class TriageAgent:
                     doc_id = self.retriever["doc_ids"][idx]
                     content = self.retriever["doc_texts"][idx]
                     score = scores[idx]
-                    truncated = content[:300] + "..." if len(content) > 300 else content
+                    truncated = content[:1000] + "..." if len(content) > 1000 else content
                     results.append((doc_id, truncated, score))
             
             return results
