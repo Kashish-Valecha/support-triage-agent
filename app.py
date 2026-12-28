@@ -25,13 +25,7 @@ env_file = Path(__file__).parent / ".env"
 if env_file.exists():
     load_dotenv(env_file)
 
-# ============================================================================
-# DEBUG: Check Groq API Key
-# ============================================================================
-groq_key = os.getenv("GROQ_API_KEY")
-print(f"\n🔑 GROQ KEY LOADED: {'YES - ' + groq_key[:8] + '...' if groq_key else 'NO - KEY IS NONE'}\n")
-
-MODEL = "google/gemma-2-2b-it"
+MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 TOP_K_DOCS = 3
 MAX_TOKENS = 500
 
@@ -51,7 +45,7 @@ CRITICAL RULES:
 - ALWAYS REPLY when possible. Only escalate for critical security/legal/operational issues.
 - ESCALATE IF the issue contains: fraud, hacked, stolen, unauthorized, lawsuit, legal, data breach, site down, or no relevant docs found.
 - For billing, features, account questions, general issues — REPLY with helpful guidance from corpus.
-- Do NOT escalate just because information isn't explicit in corpus — try to provide helpful guidance anyway.
+- Keep the response under 500 characters. If the documents do not support a useful answer, escalate.
 
 Respond with a JSON object (NOT an array):
 {
@@ -181,12 +175,13 @@ class TriageAgent:
             client = Groq(api_key=groq_key)
             
             response = client.chat.completions.create(
-                model="llama-3.1-8b-instant",
+                model=MODEL,
                 messages=[
                     {"role": "user", "content": prompt}
                 ],
-                max_tokens=150,
-                temperature=0.3,
+                max_tokens=1024,
+                response_format={"type": "json_object"},
+                temperature=0.1,
             )
             
             response_text = response.choices[0].message.content
@@ -215,7 +210,7 @@ class TriageAgent:
                     return {
                         "status": status,
                         "product_area": parsed.get("product_area", "general")[:20],
-                        "response": parsed.get("response", "")[:500],
+                        "response": parsed.get("response", ""),
                         "justification": parsed.get("justification", ""),
                         "request_type": parsed.get("request_type", "product_issue"),
                     }
@@ -225,9 +220,7 @@ class TriageAgent:
         
         except Exception as e:
             # API failed, print detailed error
-            import traceback
-            print(f"\n❌ GROQ ERROR: {str(e)}")
-            print(f"📋 FULL TRACEBACK:\n{traceback.format_exc()}\n")
+            print(f"Groq request failed: {type(e).__name__}")
             # Fall through to TF-IDF fallback
             pass
         
