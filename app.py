@@ -7,6 +7,7 @@ Interactive support ticket classification UI for HuggingFace Spaces
 import os
 import sys
 import json
+import re
 import time
 from pathlib import Path
 
@@ -26,6 +27,11 @@ if env_file.exists():
     load_dotenv(env_file)
 
 MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+ESCALATION_REPLY = "This issue needs human review. Please contact the official support team for help."
+HIGH_RISK = re.compile(
+    r"\b(fraud|hacked|stolen|unauthorized|lawsuit|legal|data breach|site down)\b",
+    re.IGNORECASE,
+)
 TOP_K_DOCS = 3
 MAX_TOKENS = 500
 
@@ -46,6 +52,8 @@ CRITICAL RULES:
 - ESCALATE IF the issue contains: fraud, hacked, stolen, unauthorized, lawsuit, legal, data breach, site down, or no relevant docs found.
 - For billing, features, account questions, general issues — REPLY with helpful guidance from corpus.
 - Keep the response under 500 characters. If the documents do not support a useful answer, escalate.
+
+- Never invent contact details, refund promises, timelines, or actions taken by a support team.
 
 Respond with a JSON object (NOT an array):
 {
@@ -155,6 +163,14 @@ class TriageAgent:
         """Classify a single ticket via Groq API."""
         # Retrieve context
         context_docs = self.retrieve_docs(ticket_text)
+        if HIGH_RISK.search(ticket_text):
+            return {
+                "status": "Escalated",
+                "product_area": "Review",
+                "response": ESCALATION_REPLY,
+                "justification": "The ticket describes a high-risk issue requiring human review.",
+                "request_type": "product_issue",
+            }
         
         context_text = "## SUPPORT DOCS\n\n"
         for doc_id, content, score in context_docs:
@@ -199,18 +215,14 @@ class TriageAgent:
                     parsed = json.loads(json_str)
                     
                     # Normalize
-                    status = parsed.get("status", "Escalated").lower()
-                    if status == "replied":
-                        status = "Classified + Answered ✓"
-                    elif status != "escalated":
-                        status = "Escalated"
-                    else:
-                        status = "Escalated"
+                    reply = parsed.get("response", "").strip()
+                    answered = parsed.get("status", "").lower() == "replied" and reply and context_docs
+                    status = "Classified + Answered ✓" if answered else "Escalated"
                     
                     return {
                         "status": status,
                         "product_area": parsed.get("product_area", "general")[:20],
-                        "response": parsed.get("response", ""),
+                        "response": reply if answered else ESCALATION_REPLY,
                         "justification": parsed.get("justification", ""),
                         "request_type": parsed.get("request_type", "product_issue"),
                     }
@@ -219,7 +231,7 @@ class TriageAgent:
             pass
         
         except Exception as e:
-            # API failed, print detailed error
+            # Avoid logging credentials or ticket content.
             print(f"Groq request failed: {type(e).__name__}")
             # Fall through to TF-IDF fallback
             pass
@@ -228,7 +240,7 @@ class TriageAgent:
         if context_docs:
             # Get the product area from top doc's path
             top_doc_id = context_docs[0][0]  # e.g., "data/claude/features-and-capabilities/..."
-            path_parts = top_doc_id.split("/")
+            path_parts = Path(top_doc_id).parts
             
             # Extract domain from path (e.g., "claude", "hackerrank", "visa")
             product_area = "general"
