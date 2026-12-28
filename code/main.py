@@ -34,9 +34,9 @@ except ImportError:
 # ============================================================================
 
 SEED = 42
-MODEL = "google/gemma-2-2b-it"
+MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 TOP_K_DOCS = 3  # Number of relevant docs to retrieve
-MAX_TOKENS = 1000  # Max tokens for response
+MAX_TOKENS = 4096  # Allow room for all ten tickets and model reasoning.
 
 # Paths
 REPO_ROOT = Path(__file__).parent.parent
@@ -61,7 +61,7 @@ Your job is to read support tickets and decide for each:
 CRITICAL RULES:
 - Use ONLY the provided support corpus. Do not use your training knowledge.
 - Never hallucinate policies, features, or procedures that aren't in the corpus.
-- ALWAYS REPLY when possible. Only escalate for critical security/legal/operational issues.
+- Never invent contact details, refund promises, timelines, or actions taken by a support team.
 - ESCALATE ONLY IF the issue contains keywords like: fraud, hacked, stolen, unauthorized, lawsuit, legal, data breach, site down, or none of the pages.
 - For all other issues (billing, features, account questions, general issues) — REPLY with helpful guidance from the corpus.
 - Do NOT escalate just because information isn't explicit in corpus — try to provide helpful guidance anyway.
@@ -160,18 +160,16 @@ class TFIDFRetriever:
 # HUGGINGFACE INFERENCE API
 # ============================================================================
 
-def call_huggingface_api(
+def call_groq_api(
     batch_tickets: list,
     retriever: TFIDFRetriever,
-    hf_token: str,
 ) -> str:
     """
-    Call HuggingFace Inference API with a batch of tickets.
+    Call Groq with a batch of tickets.
 
     Args:
         batch_tickets: List of up to 10 ticket dicts
         retriever: TFIDFRetriever instance for context retrieval
-        hf_token: HuggingFace API token
 
     Returns:
         API response (should be JSON array)
@@ -217,26 +215,26 @@ def call_huggingface_api(
         client = Groq(api_key=groq_key)
         
         response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
+            model=MODEL,
             messages=[
                 {"role": "user", "content": combined_prompt}
             ],
-            max_tokens=200,
-            temperature=0.3,
+            max_tokens=MAX_TOKENS,
+            temperature=0.1,
         )
         
         response_text = response.choices[0].message.content
         return response_text
     except Exception as e:
         # Fallback: Return TF-IDF classification for batch
-        print(f"WARNING: API failed ({e}), using TF-IDF fallback")
+        print(f"WARNING: API failed ({type(e).__name__}), using TF-IDF fallback")
         fallback_results = []
         for i, ticket in enumerate(batch_tickets):
             context_docs = all_context_docs.get(i, [])
             product_area = "general"
             if context_docs:
                 doc_id = context_docs[0][0]
-                path_parts = doc_id.split("/")
+                path_parts = Path(doc_id).parts
                 if len(path_parts) > 1:
                     domain = path_parts[1].lower()
                     if domain in ["claude", "hackerrank", "visa"]:
@@ -288,14 +286,6 @@ def main():
     # Setup
     setup_logging()
 
-    # Check for API key
-    hf_token = os.getenv("HF_TOKEN")
-    if not hf_token:
-        print("ERROR: HF_TOKEN environment variable not set")
-        print("Please set your HuggingFace API token:")
-        print("  export HF_TOKEN='your_token_here'")
-        sys.exit(1)
-
     # Load documents
     print("Loading support corpus...")
     documents = load_documents()
@@ -331,10 +321,10 @@ def main():
         # Progress
         print(f"[Batch {batch_num} ({batch_start+1}-{batch_end}/{len(tickets)})] Processing...", end=" ", flush=True)
 
-        # Call HuggingFace API with batch of tickets (with retry logic)
+        # Call Groq with a batch of tickets and retry a malformed response once.
         response_text = None
         try:
-            response_text = call_huggingface_api(batch_tickets, retriever, hf_token)
+            response_text = call_groq_api(batch_tickets, retriever)
             # Strip markdown formatting if present
             response_text = response_text.strip()
             if response_text.startswith("```"):
@@ -351,7 +341,7 @@ def main():
             print(f"ERROR (retrying in 10s): {e}")
             time.sleep(10)
             try:
-                response_text = call_huggingface_api(batch_tickets, retriever, hf_token)
+                response_text = call_groq_api(batch_tickets, retriever)
                 # Strip markdown formatting if present
                 response_text = response_text.strip()
                 if response_text.startswith("```"):
@@ -435,6 +425,8 @@ def main():
             output['status'] = output.get('status', 'Escalated').lower().capitalize()
             if output['status'] not in ['Replied', 'Escalated']:
                 output['status'] = 'Escalated'
+            if output['status'] == 'Escalated':
+                output['response'] = "This issue needs human review. Please contact the official support team for help."
             
             # Normalize request_type to allowed values
             req_type = output.get('request_type', 'product_issue').lower()
